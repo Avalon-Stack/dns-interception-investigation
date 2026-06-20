@@ -43,10 +43,9 @@ network operator.
 
 - **Capture tool:** Wireshark, on a Windows host with a Kali Linux VM
   available for additional tooling
-- **Analysis tool:** a custom Python pcapng parser
-  (`pcapng_toolkit.py`, included in this repo). I didn't have `tshark` or
-  `scapy` available in my working environment, so I wrote a parser that
-  reads the pcapng block structure directly per the format spec. It fully
+- **Analysis tool:** a custom Python pcapng parser (`pcapng_toolkit.py`)
+ developed for this investigation. The parser reads PCAPNG blocks directly 
+ and extracts protocol information from captured traffic.. It fully
   decodes Ethernet, IPv4, IPv6, TCP, and UDP headers,
   parses DNS query names directly from the wire format (RFC 1035,
   including compression-pointer handling), and reads the TLS record-layer
