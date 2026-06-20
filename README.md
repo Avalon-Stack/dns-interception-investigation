@@ -1,23 +1,25 @@
-# Diagnosing Transparent DNS Interception on a Home Network
+# Investigating Possible DNS Interception on a Home Network
 
 *A case study built around a custom pcapng analysis tool (`pcapng_toolkit.py`,
 included in this repo) written specifically to support this investigation.*
 
-A packet-level investigation into whether a home WiFi network was silently
-overriding a manually-configured DNS resolver — built from raw `.pcapng`
-analysis, a custom packet parser, and independent OS-level verification.
+This project documents an investigation into unusual DNS behavior observed
+on a home network. Using packet captures, a custom-built parser, and
+standard OS-level network diagnostics, I checked whether DNS queries sent
+to a manually-configured resolver were actually reaching that resolver
+unmodified, or being handled differently somewhere on the local network.
 
 ## TL;DR
 
 I manually set my DNS resolver to Quad9 (9.9.9.9) and Cloudflare (1.1.1.1).
 Pages loaded, lookups succeeded — but a packet capture showed every single
 response carrying an identical, undecremented TTL of 64, regardless of
-which provider supposedly answered. That's the fingerprint of something one
-network hop away answering on the real resolver's behalf, not a genuine
-multi-hop reply from across the internet. I chased that anomaly through four
-independent tests — fake-domain resolution, TLS certificate inspection on
-DNS-over-TLS, and a full traceroute — to find out whether my "chosen" DNS
-server was real, faked, or something in between.
+which provider supposedly answered. That pattern is what you'd expect if
+something one network hop away were answering on the resolver's behalf,
+rather than a genuine multi-hop reply crossing the internet. To check that,
+I ran three follow-up tests — fake-domain resolution, TLS certificate
+inspection on DNS-over-TLS, and a traceroute — to see whether the
+configured DNS server was actually being reached unmodified.
 
 **Most likely explanation:** my home router runs a transparent local DNS
 forwarding cache (common router firmware behavior, e.g. dnsmasq), which
@@ -42,10 +44,10 @@ network operator.
 - **Capture tool:** Wireshark, on a Windows host with a Kali Linux VM
   available for additional tooling
 - **Analysis tool:** a custom Python pcapng parser
-  (`pcapng_toolkit.py`, included in this repo). Standard tools like
-  `tshark`/`scapy` weren't available in the analysis sandbox used for this
-  writeup, so the parser reads the pcapng block structure directly per the
-  format spec. It fully decodes Ethernet, IPv4, IPv6, TCP, and UDP headers,
+  (`pcapng_toolkit.py`, included in this repo). I didn't have `tshark` or
+  `scapy` available in my working environment, so I wrote a parser that
+  reads the pcapng block structure directly per the format spec. It fully
+  decodes Ethernet, IPv4, IPv6, TCP, and UDP headers,
   parses DNS query names directly from the wire format (RFC 1035,
   including compression-pointer handling), and reads the TLS record-layer
   header (type/version/length — unencrypted by design) to distinguish
@@ -59,16 +61,16 @@ network operator.
 
 ## Part 1 — Building a Baseline
 
-Before chasing anomalies, I spent several capture sessions learning what
-*normal* traffic looks like on this network, so any later deviation would
-mean something:
+Before investigating the DNS anomaly below, I reviewed several earlier
+capture sessions to establish what *normal* traffic looks like on this
+network, so any later deviation would mean something:
 
 | Session | What it showed |
 |---|---|
 | Baseline 1 | Windows Update (CTL/patch downloads) + Google service background sync. Clean TCP, no resets/retransmissions. |
-| Baseline 2 | Certificate Trust List & CRL refresh traffic, plus Microsoft NCSI connectivity polling every ~30s. This pattern (fixed interval, small payload, repeated outbound packets) initially matched a textbook C2-beaconing signature — until checked against the known-legitimate domain and response content. Good reminder that interval + packet size alone is not sufficient evidence of compromise. |
+| Baseline 2 | Certificate Trust List & CRL refresh traffic, plus Microsoft NCSI connectivity polling every ~30s. This pattern (fixed interval, small payload, repeated outbound packets) initially resembled periodic beacon-like traffic — until checked against the known-legitimate domain and response content. Good reminder that interval + packet size alone is not sufficient evidence of compromise. |
 | Baseline 3 (VPN active) | 97% of all traffic collapsed into one encrypted TCP/443 conversation. Zero visible DNS. Used a 5-second throughput-bucket analysis to infer two distinct active-use periods purely from traffic *shape* (ramp-up/taper bursts vs. a flat streaming-style rate), without ever touching the encrypted payload. Reverse-DNS'd the VPN server's IP to a generic hosting provider PTR record, concluding it was a self-managed VPN rather than a commercial provider (no provider branding in the PTR). |
-| Baseline 4 | First appearance of heavy HTTP/3 (QUIC) traffic and DNS query type 65 (HTTPS resource records), used by modern browsers to discover Encrypted Client Hello (ECH) support — i.e., live evidence of the mechanism that closes the classic "SNI leaks the domain even under TLS" metadata gap. This session is also where the DNS anomaly below first surfaced. |
+| Baseline 4 | First appearance of heavy HTTP/3 (QUIC) traffic and DNS query type 65 (HTTPS resource records), used by modern browsers to discover Encrypted Client Hello (ECH) support — consistent with the mechanism designed to close the "SNI leaks the domain even under TLS" metadata gap described earlier. This session is also where the DNS anomaly below first surfaced. |
 
 ## Part 2 — The Investigation: Is My DNS Server Real?
 
@@ -185,14 +187,6 @@ whole picture alone.
   twice in this project, once with Microsoft's NCSI service and once while
   evaluating the DNS forwarder itself.
 
-## Skills Demonstrated
-
-Wireshark traffic analysis · binary protocol parsing (pcapng/Ethernet/IP/
-TCP/UDP/DNS/TLS from spec) · Python · DNS internals (TTL, record types,
-DoT/DoH) · TLS certificate verification · network path diagnostics
-(traceroute/ICMP vs. application-layer protocols) · evidence-based
-investigative methodology
-
 ## Current Limitations
 
 - IPv6 extension header chains (Hop-by-Hop Options, Fragment, Routing,
@@ -245,13 +239,3 @@ as a roadmap, roughly in priority order:
 ├── pcapng_toolkit.py       custom packet capture analysis tool
 └── .gitignore              excludes __pycache__/ and raw .pcapng/.pcap files
 ```
-
-## A Note on Privacy
-
-Before publishing your own version of an investigation like this: redact
-or generalize anything that reveals personally-identifying browsing
-activity (specific personal project domains, account-linked services,
-etc.) — the analysis technique stands on its own without exposing your
-actual browsing history. Infrastructure-level details (public DNS
-providers, well-known cloud/CDN ranges) are generally fine to leave in,
-since they're not personal information.
